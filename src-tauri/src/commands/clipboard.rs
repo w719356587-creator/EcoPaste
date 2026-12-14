@@ -478,9 +478,11 @@ async fn apply_group_paste_template(
         return Ok((item.clone(), false));
     };
 
-    let formatted = format_with_paste_template(&template, &item.content);
+    let source_text = item.search_text.as_deref().unwrap_or(&item.content);
+    let formatted = format_with_paste_template(&template, source_text);
     let mut cloned = item.clone();
-    cloned.content = formatted;
+    cloned.content = formatted.clone();
+    cloned.search_text = Some(formatted);
     cloned.sub_kind = None;
 
     Ok((cloned, true))
