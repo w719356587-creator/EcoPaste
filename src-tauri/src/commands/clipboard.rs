@@ -54,6 +54,8 @@ pub struct ClipboardGroupInput {
     pub name: String,
     pub icon: String,
     #[serde(default)]
+    pub paste_template: Option<String>,
+    #[serde(default)]
     pub is_hidden: bool,
 }
 
@@ -377,11 +379,12 @@ pub async fn write_to_clipboard(
         .ok_or_else(|| AppError::Clipboard(format!("clipboard item not found: {id}")))?;
 
     let settings = app.state::<SettingsStore>().snapshot();
-    let write_plain =
-        should_write_plain_for_copy(plain, item.kind, settings.clipboard.content.copy_plain);
+    let (prepared_item, templated) = apply_group_paste_template(&pool, &item).await?;
+    let write_plain = templated
+        || should_write_plain_for_copy(plain, item.kind, settings.clipboard.content.copy_plain);
     let hide_after_copy = settings.clipboard.content.copy_then_hide_window;
 
-    crate::clipboard::write_to_clipboard(&store, guard.inner().as_ref(), &item, write_plain)?;
+    crate::clipboard::write_to_clipboard(&store, guard.inner().as_ref(), &prepared_item, write_plain)?;
     mark_item_reused_if_enabled(&app, &pool, &id, item.kind).await?;
 
     if hide_after_copy {
@@ -413,14 +416,16 @@ pub async fn paste_clipboard_item(
         .ok_or_else(|| AppError::Clipboard(format!("clipboard item not found: {id}")))?;
 
     let settings = app.state::<SettingsStore>().snapshot();
-    let write_plain = should_write_plain_for_paste(
-        plain,
-        item.kind,
-        settings.clipboard.content.paste_plain,
-        settings.clipboard.content.paste_files_as_path,
-    );
+    let (prepared_item, templated) = apply_group_paste_template(&pool, &item).await?;
+    let write_plain = templated
+        || should_write_plain_for_paste(
+            plain,
+            item.kind,
+            settings.clipboard.content.paste_plain,
+            settings.clipboard.content.paste_files_as_path,
+        );
 
-    crate::clipboard::write_to_clipboard(&store, guard.inner().as_ref(), &item, write_plain)?;
+    crate::clipboard::write_to_clipboard(&store, guard.inner().as_ref(), &prepared_item, write_plain)?;
     mark_item_reused_if_enabled(&app, &pool, &id, item.kind).await?;
 
     if window::is_clipboard_window_pinned() {
@@ -453,6 +458,48 @@ pub async fn paste_clipboard_item(
     }
 
     Ok(())
+}
+
+/// 若文本条目所属分组配置了自定义模板，则在写回剪贴板时按模板包裹内容（不修改库内原记录）。
+async fn apply_group_paste_template(
+    pool: &SqlitePool,
+    item: &ClipboardItem,
+) -> Result<(ClipboardItem, bool)> {
+    if item.kind != ClipboardKind::Text {
+        return Ok((item.clone(), false));
+    }
+
+    let Some(group_id) = item.group_id.as_deref() else {
+        return Ok((item.clone(), false));
+    };
+
+    let Some(template) = crate::db::groups::find_group_paste_template(pool, group_id).await?
+    else {
+        return Ok((item.clone(), false));
+    };
+
+    let formatted = format_with_paste_template(&template, &item.content);
+    let mut cloned = item.clone();
+    cloned.content = formatted;
+    cloned.sub_kind = None;
+
+    Ok((cloned, true))
+}
+
+/// 按模板格式化文本内容：优先替换 `{content}`，其次将首个 `()` 替换为 `(content)`，否则直接拼接。
+fn format_with_paste_template(template: &str, content: &str) -> String {
+    if template.contains("{content}") {
+        template.replace("{content}", content)
+    } else if template.contains("()") {
+        template.replacen("()", &format!("({content})"), 1)
+    } else {
+        format!("{template}{content}")
+    }
+}
+
+/// 归一化分组自定义模板：纯空白视为未设置。
+fn normalize_group_paste_template(raw: Option<String>) -> Option<String> {
+    raw.filter(|value| !value.trim().is_empty())
 }
 
 /// 计算复制写回是否强制走纯文本；默认复制纯文本只作用于文本记录。
@@ -1227,11 +1274,13 @@ pub async fn create_clipboard_group(
     let pool = db.pool().await;
     let name = normalize_group_name(&input.name)?;
     let icon = normalize_group_icon(&input.icon)?;
+    let paste_template = normalize_group_paste_template(input.paste_template);
     let now = Utc::now();
     let group = ClipboardGroup {
         id: uuid::Uuid::new_v4().to_string(),
         name,
         icon,
+        paste_template,
         is_hidden: input.is_hidden,
         sort_order: crate::db::groups::next_group_sort_order(&pool).await?,
         created_at: now,
@@ -1255,8 +1304,17 @@ pub async fn update_clipboard_group(
     let pool = db.pool().await;
     let name = normalize_group_name(&input.name)?;
     let icon = normalize_group_icon(&input.icon)?;
+    let paste_template = normalize_group_paste_template(input.paste_template);
 
-    crate::db::groups::update_group(&pool, &id, &name, &icon, input.is_hidden).await?;
+    crate::db::groups::update_group(
+        &pool,
+        &id,
+        &name,
+        &icon,
+        paste_template.as_deref(),
+        input.is_hidden,
+    )
+    .await?;
     emit_clipboard_groups_updated(&app);
 
     Ok(())

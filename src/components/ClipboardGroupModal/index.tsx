@@ -39,6 +39,7 @@ type InputRef = GetRef<typeof Input>;
 interface ClipboardGroupFormValues {
   icon: ClipboardGroupIconValue;
   name: string;
+  pasteTemplate: string;
 }
 
 interface ClipboardGroupModalProps {
@@ -65,6 +66,7 @@ const buildInitialValues = (
   return {
     icon: group?.icon ?? DEFAULT_GROUP_ICON,
     name: group?.name ?? "",
+    pasteTemplate: group?.pasteTemplate ?? "",
   };
 };
 
@@ -110,6 +112,7 @@ const ClipboardGroupModal: FC<ClipboardGroupModalProps> = (props) => {
         icon: values.icon,
         isHidden: group?.isHidden ?? false,
         name: values.name,
+        pasteTemplate: values.pasteTemplate?.trim() ? values.pasteTemplate : null,
       });
     } finally {
       setSubmitting(false);
@@ -183,6 +186,17 @@ const ClipboardGroupModal: FC<ClipboardGroupModalProps> = (props) => {
             maxLength={32}
             placeholder={t("clipboard:groups.namePlaceholder")}
             ref={nameInputRef}
+          />
+        </Form.Item>
+
+        <Form.Item
+          extra={t("clipboard:groups.pasteTemplateExtra")}
+          label={t("clipboard:groups.pasteTemplate")}
+          name="pasteTemplate"
+        >
+          <Input
+            allowClear
+            placeholder={t("clipboard:groups.pasteTemplatePlaceholder")}
           />
         </Form.Item>
 

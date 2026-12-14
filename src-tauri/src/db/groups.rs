@@ -5,7 +5,7 @@ use crate::core::Result;
 use crate::db::models::ClipboardGroup;
 
 const LIST_GROUPS_SQL: &str =
-    "SELECT id, name, icon, is_hidden, sort_order, created_at, updated_at FROM clipboard_groups \
+    "SELECT id, name, icon, paste_template, is_hidden, sort_order, created_at, updated_at FROM clipboard_groups \
      ORDER BY sort_order ASC, created_at ASC";
 
 /// 列出全部分组，按 `sort_order` 升序（同序时按 `created_at` 兜底，保证顺序稳定）。
@@ -27,15 +27,28 @@ pub async fn next_group_sort_order(pool: &SqlitePool) -> Result<i64> {
     Ok(row.0.unwrap_or(-1) + 1)
 }
 
+/// 查询分组的自定义粘贴模板（不存在或未设置时返回 `None`）。
+pub async fn find_group_paste_template(pool: &SqlitePool, id: &str) -> Result<Option<String>> {
+    let row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT paste_template FROM clipboard_groups WHERE id = ?")
+            .bind(id)
+            .fetch_optional(pool)
+            .await
+            .context("failed to read clipboard group paste template")?;
+
+    Ok(row.and_then(|(template,)| template))
+}
+
 /// 新建分组。
 pub async fn insert_group(pool: &SqlitePool, group: &ClipboardGroup) -> Result<()> {
     sqlx::query(
-        "INSERT INTO clipboard_groups (id, name, icon, is_hidden, sort_order, created_at, updated_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO clipboard_groups (id, name, icon, paste_template, is_hidden, sort_order, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(group.id.as_str())
     .bind(group.name.as_str())
     .bind(group.icon.as_str())
+    .bind(group.paste_template.as_deref())
     .bind(group.is_hidden)
     .bind(group.sort_order)
     .bind(group.created_at)
@@ -52,14 +65,16 @@ pub async fn update_group(
     id: &str,
     name: &str,
     icon: &str,
+    paste_template: Option<&str>,
     is_hidden: bool,
 ) -> Result<()> {
     let now = chrono::Utc::now();
     sqlx::query(
-        "UPDATE clipboard_groups SET name = ?, icon = ?, is_hidden = ?, updated_at = ? WHERE id = ?",
+        "UPDATE clipboard_groups SET name = ?, icon = ?, paste_template = ?, is_hidden = ?, updated_at = ? WHERE id = ?",
     )
         .bind(name)
         .bind(icon)
+        .bind(paste_template)
         .bind(is_hidden)
         .bind(now)
         .bind(id)
@@ -119,6 +134,7 @@ mod tests {
             id: id.to_owned(),
             name: format!("name-{id}"),
             icon: "i-lets-icons:folder".to_owned(),
+            paste_template: None,
             is_hidden: false,
             sort_order,
             created_at: ts,

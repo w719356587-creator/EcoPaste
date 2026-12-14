@@ -191,6 +191,7 @@ pub struct ClipboardGroup {
     pub id: String,
     pub name: String,
     pub icon: String,
+    pub paste_template: Option<String>,
     pub is_hidden: bool,
     pub sort_order: i64,
     pub created_at: DateTime<Utc>,

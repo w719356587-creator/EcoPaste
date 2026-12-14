@@ -116,6 +116,7 @@ export interface ClipboardGroupRecord {
   id: string;
   name: string;
   icon: ClipboardGroupIcon;
+  pasteTemplate?: string | null;
   isHidden: boolean;
   sortOrder: number;
   createdAt: string;
@@ -125,6 +126,7 @@ export interface ClipboardGroupRecord {
 export interface ClipboardGroupInput {
   name: string;
   icon: ClipboardGroupIcon;
+  pasteTemplate?: string | null;
   isHidden: boolean;
 }
 
